@@ -22,5 +22,6 @@
 
     <modules>
         <module>modules/spring-boot-auto-configuration</module>
+        <module>modules/spring-security-core-architecture</module>
     </modules>
 </project>

@@ -26,5 +26,6 @@
         <module>modules/form-based-authentication</module>
         <module>modules/http-basic-digest-authentication</module>
         <module>modules/anonymous-authentication</module>
+        <module>modules/pre-authentication</module>
     </modules>
 </project>

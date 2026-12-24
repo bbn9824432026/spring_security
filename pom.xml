@@ -25,5 +25,6 @@
         <module>modules/spring-security-core-architecture</module>
         <module>modules/form-based-authentication</module>
         <module>modules/http-basic-digest-authentication</module>
+        <module>modules/anonymous-authentication</module>
     </modules>
 </project>

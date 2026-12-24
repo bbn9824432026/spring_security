@@ -23,5 +23,6 @@
     <modules>
         <module>modules/spring-boot-auto-configuration</module>
         <module>modules/spring-security-core-architecture</module>
+        <module>modules/form-based-authentication</module>
     </modules>
 </project>

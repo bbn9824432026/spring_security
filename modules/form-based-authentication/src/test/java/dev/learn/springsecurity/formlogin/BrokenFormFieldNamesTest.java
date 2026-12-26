@@ -1,32 +1,40 @@
 package dev.learn.springsecurity.formlogin;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
-@SpringBootTest
-@AutoConfigureMockMvc
-@ActiveProfiles("broken-fields")
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 class BrokenFormFieldNamesTest {
 
-    @Autowired
-    private MockMvc mockMvc;
-
     @Test
-    void mismatchedFormNamesCauseAuthenticationFailure() throws Exception {
-        mockMvc.perform(post("/login")
-                        .param("username", "learner")
-                        .param("password", "learnpass")
-                        .with(csrf()))
-                .andExpect(status().isFound())
-                .andExpect(header().string("Location", "/login?error"));
+    void filterLooksUpExactlyTheConfiguredFormParameterNames() throws Exception {
+        AtomicReference<Authentication> submittedToken = new AtomicReference<>();
+        AuthenticationManager observingManager = authentication -> {
+            submittedToken.set(authentication);
+            return UsernamePasswordAuthenticationToken.authenticated(
+                    authentication.getPrincipal(), null, List.of());
+        };
+        UsernamePasswordAuthenticationFilter filter =
+                new UsernamePasswordAuthenticationFilter(observingManager);
+        filter.setUsernameParameter("email");
+        filter.setPasswordParameter("passwd");
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/login");
+        request.addParameter("username", "learner");
+        request.addParameter("password", "learnpass");
+
+        filter.attemptAuthentication(request, new MockHttpServletResponse());
+
+        assertEquals("", submittedToken.get().getPrincipal());
+        assertEquals("", submittedToken.get().getCredentials());
     }
 }

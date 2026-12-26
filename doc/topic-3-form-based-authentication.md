@@ -1,6 +1,6 @@
 # Topic 3 — Form-Based Authentication
 
-**Source PDF:** `2.Form_Based_Authentication_Simple.md.pdf`  
+**Source PDF:** `2.Form_Based_Authentication_Simple.md.pdf`
 **Project assumptions:** Java 25, Maven, Spring Boot 4.2.1, and Boot-managed Spring Security. This module continues the `SecurityFilterChain` architecture from Topic 2. Remember-me and logout have dedicated later PDFs; this lesson focuses on the form-login request, session, and handler lifecycle.
 
 ## Part A — Conceptual explanation
@@ -9,7 +9,7 @@
 
 2. **What was difficult before.** Applications often implemented login in a controller, checked passwords there, and manually stored user identity in a session. That duplicated credential handling and made it easy to skip password encoding, session fixation protection, CSRF checks, or consistent failure behavior.
 
-3. **The deeper mechanism.** `UsernamePasswordAuthenticationFilter` inherits the common success/failure lifecycle from `AbstractAuthenticationProcessingFilter`; its authentication attempt is only one part of that lifecycle. The filter does not compare passwords itself: the `ProviderManager` delegates to a supporting provider such as `DaoAuthenticationProvider`, which loads a `UserDetails` and uses `PasswordEncoder.matches`. The default `SavedRequestAwareAuthenticationSuccessHandler` checks `RequestCache` first, so a user sent to login from `/profile` returns there after successful authentication unless configured to always use a fixed target. A custom `AuthenticationSuccessHandler` replaces that saved-request behavior and chooses its own destination.
+3. **The deeper mechanism.** `UsernamePasswordAuthenticationFilter` inherits the common success/failure lifecycle from `AbstractAuthenticationProcessingFilter`; its authentication attempt is only one part of that lifecycle. The filter does not compare passwords itself: the `ProviderManager` delegates to a supporting provider such as `DaoAuthenticationProvider`, which loads a `UserDetails` and uses `PasswordEncoder.matches`. The default `SavedRequestAwareAuthenticationSuccessHandler` checks `RequestCache` first, so a user sent to login from `/profile` returns there after successful authentication unless configured to always use a fixed target. A custom `AuthenticationSuccessHandler` replaces that saved-request behavior unless it explicitly delegates to or extends the saved-request-aware handler.
 
    For an anonymous request to a protected page, `ExceptionTranslationFilter` calls an `AuthenticationEntryPoint`. Form login supplies a `LoginUrlAuthenticationEntryPoint` that redirects to `/login`. A JSON API can instead use `HttpStatusEntryPoint(UNAUTHORIZED)`; a `DelegatingAuthenticationEntryPoint` can choose between them from the request headers. An authenticated user who lacks authority is not sent to an entry point: the access-denied path invokes an `AccessDeniedHandler` and typically returns 403.
 
@@ -28,83 +28,108 @@
 
 ## Part B — Hands-on lab
 
-**Module:** `modules/form-based-authentication/`. It reuses Topic 2’s `SecurityFilterChain` and authentication-provider flow, then demonstrates a custom login page, processing URL, saved-request success, generic failure, CSRF, session storage, and session fixation defense. The `broken-fields` profile intentionally configures names that do not match the form.
+**Module:** `modules/form-based-authentication/`. This lab intentionally does **not** call `http.formLogin(...)`. It creates one `UsernamePasswordAuthenticationFilter`, one `ProviderManager`, and one `DaoAuthenticationProvider`, then explicitly gives the filter its collaborators and places it in one `SecurityFilterChain`. `HttpSecurity` still assembles the supporting context, CSRF, exception, authorization, anonymous, and logout filters; those framework-managed filters are configured explicitly through their DSLs so the lab does not accidentally build an incomplete or duplicated chain.
 
 ### APIs, types, and configuration in scope
 
 | API / type / setting | Purpose |
 |---|---|
-| `UsernamePasswordAuthenticationFilter` | Intercepts the configured form-login POST and creates the username/password authentication request. |
-| `AbstractAuthenticationProcessingFilter` | Provides common processing, success, and failure lifecycle for authentication filters. |
-| `loginPage("/login")` | Selects the GET route that serves the form. |
-| `loginProcessingUrl("/login")` | Selects the POST route consumed by the filter; no MVC POST controller is needed. |
-| `usernameParameter(...)`, `passwordParameter(...)` | Set form field names; defaults are `username` and `password`. |
-| `AuthenticationManager`, `ProviderManager` | Delegate authentication to configured providers. |
-| `DaoAuthenticationProvider` | Loads the user and verifies the submitted password with the configured encoder. |
-| `UserDetailsService`, `UserDetails` | Load stored password hash, authorities, and account-state flags. |
-| `PasswordEncoder.matches(...)` | Verifies the submitted clear-text password against the stored encoding. |
-| `AuthenticationSuccessHandler` | Chooses the post-login response, usually a redirect. |
-| `SavedRequestAwareAuthenticationSuccessHandler` | Default behavior: redirect to the saved URL, or the default target when none exists. |
-| `defaultSuccessUrl(url, alwaysUse)` | Sets a fallback destination; `true` always overrides a saved request. |
-| Custom `AuthenticationSuccessHandler` | Replaces the default saved-request handler; the lab's role-based handler uses fixed local redirect paths. |
-| `AuthenticationFailureHandler`, `SimpleUrlAuthenticationFailureHandler` | Handle failed authentication; common behavior is a generic redirect. |
-| `failureUrl("/login?error")` | Configures the failure redirect without revealing the specific failure reason. |
-| `RequestCache`, `HttpSessionRequestCache` | Save the protected request that triggered the login redirect. |
-| `ExceptionTranslationFilter` | Catches downstream authentication/access exceptions and chooses an entry point or denied handler. |
-| `AuthenticationEntryPoint` | Starts authentication for an anonymous request, for example by redirecting to a login page. |
-| `LoginUrlAuthenticationEntryPoint` | Default form-login entry point; redirects browser requests to `/login`. |
-| `HttpStatusEntryPoint` | Returns a configured HTTP status, such as 401 for a JSON API. |
-| `DelegatingAuthenticationEntryPoint` | Selects an entry point by request matcher, with a fallback entry point. |
-| `AccessDeniedHandler` | Handles an authenticated user who lacks authority; commonly returns 403. |
-| `CsrfFilter`, `CsrfToken`, `CsrfTokenRepository` | Validate a request token and manage its storage; the HTML form must submit it. |
-| `formLogin(...).permitAll()` | Makes the login page, processing URL, and failure destination publicly reachable. |
-| `SessionAuthenticationStrategy` | Applies session protections after successful authentication. |
-| `sessionFixation().changeSessionId()` | Rotates the session ID while keeping session data; this is the safe default. |
-| `newSession()`, `migrateSession()`, `none()` | Other fixation policies; `none()` disables protection, while `newSession()` discards existing attributes. |
-| `HttpSessionSecurityContextRepository` | Saves/loads the `SecurityContext` in the HTTP session. |
-| `InteractiveAuthenticationSuccessEvent` | Event emitted by the interactive login filter after successful login. |
-| `AuthenticationSuccessEvent` | Event emitted by the authentication manager after successful authentication; distinct from the interactive event. |
-| `RememberMeServices` | Optional hook called on login success/failure when remember-me is enabled; covered in its own later module. |
-| `PersistentTokenRepository`, `JdbcTokenRepositoryImpl` | Persistent remember-me token storage; also deferred to the remember-me module. |
-| `InteractiveAuthenticationSuccessEvent`, `AuthenticationSuccessEvent` | Distinct events from the login filter and authentication manager. |
-| Custom `UsernamePasswordAuthenticationFilter` | Advanced option for a non-form request body such as JSON; must be wired with manager, handlers, CSRF/session policy, and filter order. |
-| `curl -c` / `curl -b` | Persist and resend cookies to observe the session-backed login flow. |
-| `mvn -f modules/<module>/pom.xml spring-boot:run` | Runs this topic module independently. |
+| `UsernamePasswordAuthenticationFilter` | Parses the form POST and creates an unauthenticated username/password token. |
+| `PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/login")` | Ensures only the login POST is intercepted; GET `/login` remains an MVC request. |
+| `AbstractAuthenticationProcessingFilter` | Base lifecycle: match request → attempt authentication → session strategy → context save → success/failure handler. |
+| `UsernamePasswordAuthenticationToken.unauthenticated(...)` | Request token carrying username/password with no authorities and `isAuthenticated() == false`. |
+| `AuthenticationDetailsSource`, `WebAuthenticationDetailsSource` | Adds servlet request details such as remote address and session ID to the token. |
+| `AuthenticationManager`, `ProviderManager` | Routes authentication tokens to supporting providers. |
+| `AuthenticationProvider.supports(...)` | Lets the manager choose which provider can handle the token class. |
+| `DaoAuthenticationProvider` | Loads local `UserDetails`, checks account state, and verifies the submitted password. |
+| `UserDetailsService`, `InMemoryUserDetailsManager` | Demo lookup supplying the encoded password hash and authorities. |
+| `PasswordEncoder`, `DelegatingPasswordEncoder` | Stores and verifies password hashes using an encoded value with an algorithm identifier. |
+| `ProviderManager.setEraseCredentialsAfterAuthentication(true)` | Erases password credentials from the authenticated token after success. |
+| `DefaultAuthenticationEventPublisher` | Publishes manager-level authentication success/failure events. |
+| `ApplicationEventPublisher` | Also wires the interactive filter event publisher when the filter succeeds. |
+| `AuthenticationSuccessHandler` | Controls the response after successful authentication. |
+| `SavedRequestAwareAuthenticationSuccessHandler` | Honors the saved destination first; otherwise uses its default target behavior. |
+| `RoleBasedAuthenticationSuccessHandler` | Extends the saved-request handler and chooses a fixed role-based fallback only if no request was saved. |
+| `AuthenticationFailureHandler`, `SimpleUrlAuthenticationFailureHandler` | Clears/records the failure and redirects to the same generic `/login?error` destination. |
+| `SecurityContextRepository` | Loads/saves authentication state across the request boundary. |
+| `DelegatingSecurityContextRepository` | Delegates to both request-attribute and HTTP-session repositories. |
+| `RequestAttributeSecurityContextRepository` | Keeps the security context available through request dispatches. |
+| `HttpSessionSecurityContextRepository` | Persists the authenticated context between browser requests. |
+| `SecurityContextHolderFilter` | Loads a deferred context before authentication and clears thread state after the request. |
+| `SessionAuthenticationStrategy` | Runs after authentication succeeds and before the filter saves the authenticated context. |
+| `CompositeSessionAuthenticationStrategy` | Runs the configured session fixation and CSRF-session strategies in order. |
+| `ChangeSessionIdAuthenticationStrategy` | Changes the session ID during login while retaining session attributes. |
+| `CsrfAuthenticationStrategy` | Removes the pre-login CSRF token after authentication so the next request obtains a fresh token. |
+| `CsrfFilter`, `CsrfTokenRepository`, `HttpSessionCsrfTokenRepository` | Enforce CSRF validation and store the token in the session. |
+| `RequestCache`, `HttpSessionRequestCache` | Stores the protected request to revisit after login. |
+| `ExceptionTranslationFilter` | Converts downstream authentication/access denial exceptions into entry-point/denied-handler calls. |
+| `AuthenticationEntryPoint`, `LoginUrlAuthenticationEntryPoint` | Starts browser authentication by redirecting unauthenticated requests to `/login`. |
+| `DelegatingAuthenticationEntryPoint` | Selects a 401 entry point for JSON and a login redirect fallback for browser requests. |
+| `MediaTypeRequestMatcher` | Matches JSON `Accept` requests; the lab ignores `*/*` so no Accept header falls back to browser behavior. |
+| `HttpStatusEntryPoint` | Returns HTTP 401 without a redirect for JSON callers. |
+| `AccessDeniedHandler`, `AccessDeniedHandlerImpl` | Handles authenticated callers lacking authority with HTTP 403. |
+| `SecurityFilterChain` | Holds the ordered filters and request authorization for this single chain. |
+| `HttpSecurity.addFilterAt(...)` | Places the explicit username/password filter at Spring Security's known form-login filter slot. |
+| `http.authenticationManager(...)` | Makes the same explicitly built manager available to the rest of the chain. |
+| `logout(...)` | Adds Spring's logout filter; its POST remains CSRF-protected. |
+| `InteractiveAuthenticationSuccessEvent` | Filter-level event emitted after interactive login success. |
+| `AuthenticationSuccessEvent` / `AbstractAuthenticationFailureEvent` | Manager-level events published by the configured event publisher. |
+| `RememberMeServices` | Optional hook for remember-me lifecycle; intentionally not enabled in this module. |
+| `mvn -f modules/form-based-authentication/pom.xml spring-boot:run` | Runs this module independently. |
+| `curl -c` / `curl -b` | Saves and resends cookies to observe saved requests and session-backed context. |
 
-### Runnable code
+### Runnable implementation and flow
 
 The full source is in the workspace:
 
 - [Root Maven reactor](../pom.xml)
 - [Module POM](../modules/form-based-authentication/pom.xml)
-- [Security config and correct/broken profiles](../modules/form-based-authentication/src/main/java/dev/learn/springsecurity/formlogin/FormLoginSecurityConfiguration.java)
-- [Role-based custom success handler](../modules/form-based-authentication/src/main/java/dev/learn/springsecurity/formlogin/RoleBasedAuthenticationSuccessHandler.java)
+- [Explicit filter, manager, provider, repositories, strategies, and the single chain](../modules/form-based-authentication/src/main/java/dev/learn/springsecurity/formlogin/FormLoginSecurityConfiguration.java)
+- [Saved-request-aware, role-based fallback handler](../modules/form-based-authentication/src/main/java/dev/learn/springsecurity/formlogin/RoleBasedAuthenticationSuccessHandler.java)
 - [Login form and protected pages](../modules/form-based-authentication/src/main/java/dev/learn/springsecurity/formlogin/FormLoginController.java)
 - [Application entry point](../modules/form-based-authentication/src/main/java/dev/learn/springsecurity/formlogin/FormLoginLabApplication.java)
-- [Form flow tests](../modules/form-based-authentication/src/test/java/dev/learn/springsecurity/formlogin/FormLoginFlowTest.java)
-- [Custom success-handler tests](../modules/form-based-authentication/src/test/java/dev/learn/springsecurity/formlogin/RoleBasedSuccessHandlerTest.java)
-- [Authentication entry-point tests](../modules/form-based-authentication/src/test/java/dev/learn/springsecurity/formlogin/AuthenticationEntryPointTest.java)
-- [Mismatched-field test](../modules/form-based-authentication/src/test/java/dev/learn/springsecurity/formlogin/BrokenFormFieldNamesTest.java)
+- [Form, CSRF, session, and saved-request tests](../modules/form-based-authentication/src/test/java/dev/learn/springsecurity/formlogin/FormLoginFlowTest.java)
+- [Role-based success fallback tests](../modules/form-based-authentication/src/test/java/dev/learn/springsecurity/formlogin/RoleBasedSuccessHandlerTest.java)
+- [Browser-vs-JSON entry-point tests](../modules/form-based-authentication/src/test/java/dev/learn/springsecurity/formlogin/AuthenticationEntryPointTest.java)
+- [Explicit one-chain/filter/provider inspection tests](../modules/form-based-authentication/src/test/java/dev/learn/springsecurity/formlogin/ExplicitFormAuthenticationWiringTest.java)
+- [Mismatched parameter-name contrast](../modules/form-based-authentication/src/test/java/dev/learn/springsecurity/formlogin/BrokenFormFieldNamesTest.java)
 
-The form submits `username`, `password`, and the rendered `_csrf` field to `POST /login`. The security filter—not a controller—handles that POST. Demo users are `learner` / `learnpass` (`ROLE_USER`) and `admin` / `adminpass` (`ROLE_ADMIN`); both are stored with a delegated password encoder and are for local learning only.
+The form submits `username`, `password`, and the rendered `_csrf` field to `POST /login`. There is no MVC POST handler. The single explicit filter matches only `POST /login`, creates an unauthenticated token, and delegates to the manager:
 
-The normal profile leaves success handling to Spring Security's `SavedRequestAwareAuthenticationSuccessHandler`; `.defaultSuccessUrl("/dashboard", false)` configures its fallback without overriding a saved request. The `role-success` profile installs `RoleBasedAuthenticationSuccessHandler`: learners go to `/dashboard`, admins to `/admin/home`, and the handler deliberately ignores saved requests. Its destinations are fixed local paths rather than user-supplied redirect URLs.
+```text
+SecurityContextHolderFilter
+  -> CsrfFilter                  rejects invalid/missing token before login
+  -> UsernamePasswordAuthenticationFilter (explicit instance)
+       -> ProviderManager
+            -> DaoAuthenticationProvider
+                 -> UserDetailsService.loadUserByUsername
+                 -> PasswordEncoder.matches(rawPassword, storedHash)
+       -> SessionAuthenticationStrategy
+       -> SecurityContextRepository.saveContext(...)
+       -> AuthenticationSuccessHandler or AuthenticationFailureHandler
+  -> AnonymousAuthenticationFilter (only if login did not establish identity)
+  -> ExceptionTranslationFilter
+  -> AuthorizationFilter
+  -> DispatcherServlet/controller
+```
 
-The normal form-login setup also gets a `LoginUrlAuthenticationEntryPoint` from Spring Security: an anonymous browser request to a protected page is redirected to `/login`. The `json-entrypoint` profile demonstrates a `DelegatingAuthenticationEntryPoint` that returns 401 for `Accept: application/json` and falls back to the login redirect for HTML. Authenticated-but-forbidden requests still use the access-denied path and return 403.
+In the configuration, `ProviderManager` is constructed with exactly one `DaoAuthenticationProvider`; the manager checks `supports(UsernamePasswordAuthenticationToken.class)`, then delegates. The provider calls `UserDetailsService.loadUserByUsername(username)`; it then checks account state (enabled, unlocked, and not expired), calls `PasswordEncoder.matches(submittedPassword, storedHash)`, checks that the password itself is not expired, and creates the authenticated token with the user's authorities. The filter never compares passwords. A missing username is hidden as `BadCredentialsException`; wrong passwords also produce `BadCredentialsException`. Disabled, locked, account-expired, and credentials-expired users produce `DisabledException`, `LockedException`, `AccountExpiredException`, and `CredentialsExpiredException`, respectively. These are all `AuthenticationException`s, so the filter clears the failed context and the configured failure handler returns the same generic redirect. On success, the session strategy runs, then the filter saves the authenticated `SecurityContext` to the same repository configured for the chain. Credentials are erased by the manager after successful authentication.
+
+The filter is created inside the `SecurityFilterChain` method rather than as a servlet `Filter` bean, so Boot cannot register a second copy outside Spring Security. `setRequiresAuthenticationRequestMatcher(POST /login)` is explicit: `setFilterProcessesUrl("/login")` alone can make a manually created filter match GET and POST, which would steal the MVC login-page request. The module has exactly one chain; the test inspects that chain and verifies context → CSRF → form filter → anonymous order.
+
+The `RoleBasedAuthenticationSuccessHandler` extends `SavedRequestAwareAuthenticationSuccessHandler`. The superclass first checks `RequestCache`; only when there is no saved request does the override select `/dashboard` for a learner or `/admin/home` for an administrator. This gives one handler and one chain while showing how to extend framework behavior without replacing its saved-request responsibility. The explicit `DelegatingAuthenticationEntryPoint` sends JSON callers to 401 and uses `LoginUrlAuthenticationEntryPoint` for browser requests. An authenticated user without `ROLE_ADMIN` instead goes to `AccessDeniedHandlerImpl` and receives 403.
 
 ### Run and observe
-
-Java 25 is installed at `/usr/lib/jvm/jdk-25.0.1`; this environment’s default `java` is Java 17. Port 8080 is occupied here, so use 18085:
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/jdk-25.0.1
 export PATH="$JAVA_HOME/bin:$PATH"
-
+mvn -f modules/form-based-authentication/pom.xml test
 mvn -f modules/form-based-authentication/pom.xml spring-boot:run \
   -Dspring-boot.run.arguments='--server.port=18085'
 ```
 
-In another terminal, reproduce the browser flow. The first request saves `/profile` and redirects to login; the form GET supplies the CSRF token; the successful POST returns to the saved URL:
+In another terminal, reproduce the browser session:
 
 ```bash
 COOKIE_JAR=$(mktemp)
@@ -113,7 +138,7 @@ trap 'rm -f "$COOKIE_JAR"' EXIT
 curl -sS -c "$COOKIE_JAR" -b "$COOKIE_JAR" -o /dev/null \
   -w 'protected request: %{http_code}, redirect=%{redirect_url}\n' \
   http://localhost:18085/profile
-# 302, redirect=http://localhost:18085/login
+# 302 -> /login; RequestCache stores /profile
 
 PAGE=$(curl -sS -c "$COOKIE_JAR" -b "$COOKIE_JAR" http://localhost:18085/login)
 TOKEN=$(printf '%s' "$PAGE" | sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p')
@@ -125,46 +150,39 @@ curl -sS -c "$COOKIE_JAR" -b "$COOKIE_JAR" \
   --data-urlencode "_csrf=$TOKEN" \
   -o /dev/null -w 'login POST: %{http_code}, redirect=%{redirect_url}\n' \
   http://localhost:18085/login
-# 302, redirect=http://localhost:18085/profile?continue
+# 302 -> saved /profile?continue, before the role-based fallback is considered
 
 curl -sS -b "$COOKIE_JAR" http://localhost:18085/profile
 # profile for learner
 ```
 
-The live run also confirms that the session ID changes at successful login. A POST without `_csrf` returns **403** before the login filter; a wrong password with a valid token redirects to `/login?error`. The login page displays the same generic message for authentication failures.
+Observe the distinctions:
 
-The default handler's two paths are tested: a direct login with no saved request goes to `/dashboard`, while a login after requesting `/profile` goes back to `/profile?continue`. Under `role-success`, both users instead go to the handler's role-based fixed destination.
+| Request | Expected response | Component responsible |
+|---|---|---|
+| `GET /login` | 200 and HTML containing `_csrf`, `username`, `password` | MVC controller; the form filter matches POST only. |
+| `GET /profile` without login | 302 to `/login` | `ExceptionTranslationFilter` invokes browser `LoginUrlAuthenticationEntryPoint`; `RequestCache` saves the original URL. |
+| `POST /login` without CSRF | 403 | `CsrfFilter` rejects it before the authentication filter runs. |
+| `POST /login` with wrong password and valid CSRF | 302 to `/login?error` | Provider failure is passed to the generic `AuthenticationFailureHandler`. |
+| Successful login without saved request as learner/admin | 302 to `/dashboard` or `/admin/home` | Role-based fallback in the success handler. |
+| Successful login after requesting `/profile` | Redirect to saved `/profile?continue` | `SavedRequestAwareAuthenticationSuccessHandler` takes precedence over that fallback. |
+| `GET /profile` with `Accept: application/json` | 401 | `DelegatingAuthenticationEntryPoint` chooses `HttpStatusEntryPoint`. |
+| Same route with `Accept: text/html` or no Accept header | 302 to `/login` | Delegating entry point fallback. |
+| `GET /admin/home` authenticated as learner | 403 | `AccessDeniedHandlerImpl`, because the user is authenticated but lacks `ROLE_ADMIN`. |
 
-To compare authentication entry points, run the JSON profile:
+Demo credentials are `learner` / `learnpass` (`ROLE_USER`) and `admin` / `adminpass` (`ROLE_ADMIN`). They are local teaching credentials only.
 
-```bash
-mvn -f modules/form-based-authentication/pom.xml spring-boot:run \
-  -Dspring-boot.run.arguments='--server.port=18086 --spring.profiles.active=json-entrypoint'
+### Deliberately contrasting filter parameters
 
-curl -i -H 'Accept: application/json' http://localhost:18086/profile
-# 401 — HttpStatusEntryPoint selected for JSON
-
-curl -i -H 'Accept: text/html' http://localhost:18086/profile
-# 302, Location: /login — LoginUrlAuthenticationEntryPoint fallback
-```
-
-To observe the custom success handler, run with `--spring.profiles.active=role-success` and post the same CSRF-protected form: `learner` is redirected to `/dashboard`, while `admin` is redirected to `/admin/home`. The handler replaces the default saved-request-aware handler.
-
-To reproduce the field-name bug, stop the app and start the `broken-fields` profile:
-
-```bash
-mvn -f modules/form-based-authentication/pom.xml spring-boot:run \
-  -Dspring-boot.run.arguments='--server.port=18085 --spring.profiles.active=broken-fields'
-```
-
-The page still sends `username` and `password`, while that profile configures the filter to read `email` and `passwd`. Submitting the visible form therefore redirects to `/login?error`.
+The filter reads the exact names supplied by `setUsernameParameter` and `setPasswordParameter`. The test constructs a filter configured for `email` / `passwd`, submits `username` / `password`, and captures the token handed to its manager: both submitted values are empty strings. The mismatch is not magical validation; it is a parameter lookup miss followed by the filter's documented empty-string fallback. Align the HTML names, or configure the filter names to match them.
 
 ### Try it yourself
 
-1. Change the normal profile to `usernameParameter("email")` and `passwordParameter("passwd")` without changing the HTML field names. Re-submit and observe the generic failure redirect.
-2. Change `defaultSuccessUrl("/dashboard", false)` to `defaultSuccessUrl("/dashboard", true)`. After visiting `/profile` first, login now goes to `/dashboard` rather than the saved page; then run the `role-success` profile to see a custom handler replace that behavior.
-3. Run the `json-entrypoint` profile and compare `Accept: application/json` with `Accept: text/html`: the first gets 401, the second is redirected to login. Remove the hidden CSRF input separately and confirm the POST gets 403 before username/password authentication runs.
+1. Change the filter matcher from `POST /login` to all methods at `/login`. Request the form page and observe the login filter intercepting GET instead of letting the controller render it.
+2. Change `setUsernameParameter("username")` to `"email"` without changing the HTML. Inspect the token sent to the manager and watch the generic failure redirect.
+3. Remove the hidden CSRF input, then retry with a wrong password but a valid token. The first request stops at `CsrfFilter` with 403; the second reaches the provider and redirects to `/login?error`.
+4. Change the entry-point matcher or remove `MediaType.ALL` from its ignored media types. Compare requests with no `Accept`, `text/html`, and `application/json`.
 
-**Files added:** the `form-based-authentication` module POM, four production Java classes, and four test classes. The root POM now includes the module.
+**Change:** Replaced the profile-selected `formLogin(...)` DSL setup with one explicitly wired `UsernamePasswordAuthenticationFilter`, `ProviderManager`, and `DaoAuthenticationProvider`; explicitly configured context/CSRF/request-cache/session/entry/failure/success/denied collaborators; converted the role handler into a saved-request-aware extension; replaced profile-driven tests with single-chain wiring assertions and behavior tests.
 
-**Verified:** module tests cover rendered CSRF field, successful and failed login, default and custom success handlers, browser and JSON authentication entry points, saved-request redirect, session context storage, missing CSRF, and mismatched field names. A live run confirmed the redirect flow and session ID rotation.
+**Verified:** the module tests exercise the chain count and filter order, provider selection, CSRF rejection, success/failure flows, saved request, role-based fallback, JSON/browser entry points, session context storage, and mismatched form field names.

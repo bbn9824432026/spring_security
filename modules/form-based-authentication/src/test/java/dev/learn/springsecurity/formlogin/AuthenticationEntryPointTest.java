@@ -5,7 +5,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -14,7 +13,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("json-entrypoint")
 class AuthenticationEntryPointTest {
 
     @Autowired
@@ -29,6 +27,13 @@ class AuthenticationEntryPointTest {
     @Test
     void browserRequestUsesLoginRedirectFallback() throws Exception {
         mockMvc.perform(get("/profile").accept(MediaType.TEXT_HTML))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "/login"));
+    }
+
+    @Test
+    void requestWithoutAcceptHeaderAlsoUsesBrowserFallback() throws Exception {
+        mockMvc.perform(get("/profile"))
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location", "/login"));
     }

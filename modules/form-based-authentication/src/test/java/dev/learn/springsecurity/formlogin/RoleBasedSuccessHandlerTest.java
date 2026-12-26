@@ -5,10 +5,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.mock.web.MockHttpSession;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import static org.hamcrest.Matchers.endsWith;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -18,7 +18,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("role-success")
 class RoleBasedSuccessHandlerTest {
 
     @Autowired
@@ -45,7 +44,7 @@ class RoleBasedSuccessHandlerTest {
     }
 
     @Test
-    void customHandlerOverridesSavedRequestDestination() throws Exception {
+    void savedRequestTakesPrecedenceOverRoleBasedFallback() throws Exception {
         MvcResult requestResult = mockMvc.perform(get("/profile"))
                 .andExpect(status().isFound())
                 .andReturn();
@@ -58,6 +57,6 @@ class RoleBasedSuccessHandlerTest {
                         .param("password", "learnpass")
                         .with(csrf()))
                 .andExpect(status().isFound())
-                .andExpect(header().string("Location", "/dashboard"));
+                .andExpect(header().string("Location", endsWith("/profile?continue")));
     }
 }
